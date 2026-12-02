@@ -1,0 +1,7 @@
+*.safetensors
+*.bin
+checkpoints/
+results/
+wandb/
+.env
+hf_cache/
