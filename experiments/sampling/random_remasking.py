@@ -16,7 +16,7 @@ def _temperature_sampling(_logits, _temperature=0.):
 @torch.no_grad()
 def generate(model, prompt, attention_mask=None, sampling_steps=128, gen_length=128, temperature=0., mask_id=126336, ):
     
-    _response_logits = torch.full(prompt.shape[0], prompt.shape[1] + gen_length, \
+    _response_logits = torch.full((prompt.shape[0], prompt.shape[1] + gen_length), \
                                         mask_id, dtype=torch.long).to(model.device)
     _response_logits[:, prompt.shape[1]] = prompt.clone()
     
