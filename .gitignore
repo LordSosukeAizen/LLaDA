@@ -5,3 +5,4 @@ results/
 wandb/
 .env
 hf_cache/
+.venv
