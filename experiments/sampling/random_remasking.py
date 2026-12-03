@@ -20,6 +20,9 @@ def generate(model, prompt, attention_mask=None, sampling_steps=128, gen_length=
                                         mask_id, dtype=torch.long).to(model.device)
     _response_logits[:, :prompt.shape[1]] = prompt.clone()
     
+    if attention_mask is not None:
+        attention_mask = torch.cat([attention_mask, torch.ones((prompt.shape[0], gen_length), dtype=attention_mask.dtype, device=model.device)], dim=-1)
+    
     for _step in range(sampling_steps):
         _logits = model(_response_logits, attention_mask=attention_mask).logits
         _gen_logits = _temperature_sampling(_logits, temperature)
