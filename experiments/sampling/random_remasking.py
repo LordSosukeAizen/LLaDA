@@ -1,5 +1,5 @@
 import torch
-from torch.distribution import Categorical
+from torch.distributions import Categorical
 from transformers import AutoTokenizer, AutoModel
 
 def _temperature_sampling(_logits, _temperature=0.):
