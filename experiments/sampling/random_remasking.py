@@ -30,7 +30,7 @@ def generate(model, prompt, attention_mask=None, sampling_steps=128, gen_length=
             _masked_indices = _response_logits[:, prompt.shape[1]:] == mask_id
             _sampled_indices = torch.multinomial(_masked_indices.to(torch.float32),\
                                                     num_samples=gen_length - _step - 1)
-            _gen_logits[_batch, prompt.shape[1] + 1:][_sampled_indices] = mask_id
+            _gen_logits[_batch, prompt.shape[1]:][_sampled_indices] = mask_id
         _response_logits = _gen_logits.clone()
         
     final_response_logits = _response_logits[:, prompt.shape[1] + 1:].clone()    
