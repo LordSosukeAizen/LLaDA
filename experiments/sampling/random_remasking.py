@@ -82,7 +82,7 @@ def main():
     input_ids = encoded_outputs['input_ids'].to(device)
     attention_mask = encoded_outputs['attention_mask'].to(device)
 
-    out = generate(model, input_ids, attention_mask, sampling_steps=128, gen_length=128, temperature=1.0)
+    out = generate(model, input_ids, attention_mask, sampling_steps=128, gen_length=128, temperature=0.)
     output = tokenizer.batch_decode(out[:, input_ids.shape[1]:], skip_special_tokens=True)
     for o in output:
         print(o)
