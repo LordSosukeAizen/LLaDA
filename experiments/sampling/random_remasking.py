@@ -42,7 +42,7 @@ def var_generate(model, tokenizer, prompt, steps, gen_length,
     x = prompt.clone()
     stop_tokens = stop_tokens or []
     x = generate(
-        model, x, steps=steps, gen_length=gen_length,  temperature=temperature, mask_id=mask_id,
+        model, x, sampling_steps=steps, gen_length=gen_length,  temperature=temperature, mask_id=mask_id,
     )
     _ = tokenizer.decode(x[0, prompt.shape[1]:], skip_special_tokens=False)
     return x
