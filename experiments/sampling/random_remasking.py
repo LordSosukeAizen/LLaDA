@@ -12,30 +12,32 @@ def _temperature_sampling(_logits, _temperature=0.):
         _gen_logits = _gen_logits.unsqueeze(-1)
     return _gen_logits
 
-
 @torch.no_grad()
-def generate(model, prompt, attention_mask=None, sampling_steps=128, gen_length=128, temperature=0., mask_id=126336, ):
-    
-    _response_logits = torch.full((prompt.shape[0], prompt.shape[1] + gen_length), \
-                                        mask_id, dtype=torch.long).to(model.device)
-    _response_logits[:, :prompt.shape[1]] = prompt.clone()
-    
+def generate(model, prompt, attention_mask=None, sampling_steps=128, gen_length=128,
+             temperature=0., mask_id=126336):
+    B, P = prompt.shape
+    x = torch.full((B, P + gen_length), mask_id, dtype=torch.long, device=model.device)
+    x[:, :P] = prompt
     if attention_mask is not None:
-        attention_mask = torch.cat([attention_mask, torch.ones((prompt.shape[0], gen_length), dtype=attention_mask.dtype, device=model.device)], dim=-1)
-    
-    for _step in range(sampling_steps):
-        _logits = model(_response_logits, attention_mask=attention_mask).logits
-        _gen_logits = _temperature_sampling(_logits, temperature)
-        for _batch in range(prompt.shape[0]):
-            _masked_indices = _response_logits[:, prompt.shape[1]:] == mask_id
-            _sampled_indices = torch.multinomial(_masked_indices.to(torch.float32),\
-                                                    num_samples=sampling_steps - _step)
-            _gen_logits[_batch, prompt.shape[1]:][_sampled_indices] = mask_id
-        _response_logits = _gen_logits.clone()
-        
-    final_response_logits = _response_logits[:, prompt.shape[1] + 1:].clone()    
-    return final_response_logits
+        attention_mask = torch.cat(
+            [attention_mask, torch.ones((B, gen_length), dtype=attention_mask.dtype, device=model.device)],
+            dim=-1)
 
+    for step in range(sampling_steps):
+        mask_index = (x == mask_id)
+        logits = model(x, attention_mask=attention_mask).logits
+        x0 = _temperature_sampling(logits, temperature)
+        x0 = torch.where(mask_index, x0, x)            # keep prompt + already-decoded tokens
+
+        n_remask = gen_length - (step + 1) * gen_length // sampling_steps
+        if n_remask > 0:
+            for b in range(B):
+                cand = mask_index[b, P:].float()        # only this row's masked positions
+                idx = torch.multinomial(cand, n_remask) # random remasking
+                x0[b, P + idx] = mask_id
+        x = x0
+
+    return x   # full sequence; main() slices off the prompt
 
 @torch.no_grad()
 def var_generate(model, tokenizer, prompt, steps, gen_length, 
