@@ -39,19 +39,6 @@ def generate(model, prompt, attention_mask=None, sampling_steps=128, gen_length=
 
     return x   # full sequence; main() slices off the prompt
 
-@torch.no_grad()
-def var_generate(model, tokenizer, prompt, steps, gen_length, 
-                 temperature=0., mask_id=5, stop_tokens=None):
-    """Generate one block at a time without adding future mask blocks."""
-
-    x = prompt.clone()
-    stop_tokens = stop_tokens or []
-    x = generate(
-        model, x, sampling_steps=steps, gen_length=gen_length,  temperature=temperature, mask_id=mask_id,
-    )
-    _ = tokenizer.decode(x[0, prompt.shape[1]:], skip_special_tokens=False)
-    return x
-
 
 def main():
     device = 'cuda'
