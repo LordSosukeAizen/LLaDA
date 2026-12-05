@@ -13,8 +13,49 @@ def _temperature_sampling(_logits, _temperature=0.):
     return _gen_logits
 
 @torch.no_grad()
-def generate(model, prompt, attention_mask=None, sampling_steps=128, gen_length=128,
-             temperature=0., mask_id=126336):
+def generate(model, 
+             prompt, 
+             attention_mask=None, 
+             sampling_steps=128, 
+             gen_length=128,
+             temperature=0., 
+             mask_id=126336):
+    """Sample from a masked diffusion LM (LLaDA) using random remasking.
+
+    Generation starts from a fully masked response of length ``gen_length``
+    appended to the prompt. At each of ``sampling_steps`` reverse-diffusion
+    steps the model predicts tokens for every masked position; then a random
+    subset of those positions is remasked so that the number of masks
+    decreases linearly to zero by the final step. Prompt tokens and tokens
+    already unmasked in earlier steps are never changed.
+
+    Args:
+        model: LLaDA model (e.g. ``GSAI-ML/LLaDA-8B-Instruct``) whose forward
+            pass returns an object with ``.logits`` of shape ``(B, L, V)``.
+        prompt (torch.LongTensor): Left-padded prompt token IDs, shape ``(B, P)``.
+        attention_mask (torch.Tensor, optional): Prompt attention mask, shape
+            ``(B, P)``. It is extended with ones over the generated region.
+            Default ``None``.
+        sampling_steps (int): Number of denoising steps. Should not exceed
+            ``gen_length``; ideally ``gen_length`` is divisible by it.
+            Default 128.
+        gen_length (int): Number of tokens to generate. Default 128.
+        temperature (float): Sampling temperature. ``0`` uses greedy (argmax)
+            decoding; ``> 0`` samples from the softmax of ``logits / temperature``.
+            Default 0.
+        mask_id (int): Token ID of the ``[MASK]`` token. Must differ from the
+            tokenizer's pad token ID. Default 126336 (LLaDA).
+
+    Returns:
+        torch.LongTensor: Full sequences of shape ``(B, P + gen_length)``,
+        prompt included. Slice with ``out[:, P:]`` to get only the generated
+        tokens.
+
+    Note:
+        Positions to remask are chosen uniformly at random. LLaDA's reference
+        sampler instead remasks the lowest-confidence predictions, so expect
+        lower answer quality from this function; it serves as a baseline.
+    """
     B, P = prompt.shape
     x = torch.full((B, P + gen_length), mask_id, dtype=torch.long, device=model.device)
     x[:, :P] = prompt
