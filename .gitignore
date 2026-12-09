@@ -5,4 +5,5 @@ results/
 wandb/
 .env
 hf_cache/
-.venv
+.venvdata/ni_sampling/
+__pycache__/

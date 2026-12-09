@@ -13,12 +13,12 @@ def _temperature_sampling(_logits, _temperature=0.):
     return _gen_logits
 
 @torch.no_grad()
-def generate(model, 
-             prompt, 
-             attention_mask=None, 
-             sampling_steps=128, 
-             gen_length=128,
-             temperature=0., 
+def generate(model,  \
+             prompt,  \
+             attention_mask=None, \
+             sampling_steps=128, \
+             gen_length=128, \
+             temperature=0., \
              mask_id=126336):
     """Sample from a masked diffusion LM (LLaDA) using random remasking.
 
@@ -61,11 +61,12 @@ def generate(model,
     x[:, :P] = prompt
     if attention_mask is not None:
         attention_mask = torch.cat(
-            [attention_mask, torch.ones((B, gen_length), dtype=attention_mask.dtype, device=model.device)],
-            dim=-1)
+            [attention_mask, torch.ones((B, gen_length), \
+                dtype=attention_mask.dtype, device=model.device)], \
+            dim=-1) \
 
     for step in range(sampling_steps):
-        mask_index = (x == mask_id)
+        mask_index = x == mask_id
         logits = model(x, attention_mask=attention_mask).logits
         x0 = _temperature_sampling(logits, temperature)
         x0 = torch.where(mask_index, x0, x)            # keep prompt + already-decoded tokens
@@ -84,7 +85,8 @@ def generate(model,
 def main():
     device = 'cuda'
 
-    model = AutoModel.from_pretrained('GSAI-ML/LLaDA-8B-Instruct', trust_remote_code=True, torch_dtype=torch.bfloat16).to(device).eval()
+    model = AutoModel.from_pretrained('GSAI-ML/LLaDA-8B-Instruct', \
+        trust_remote_code=True, torch_dtype=torch.bfloat16).to(device).eval()
     tokenizer = AutoTokenizer.from_pretrained('GSAI-ML/LLaDA-8B-Instruct', trust_remote_code=True)
 
     # The LLaDA architecture theoretically supports both left-padding and right-padding. 
