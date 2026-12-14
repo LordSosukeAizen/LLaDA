@@ -1,17 +1,3 @@
-'''
-Optional alternative to train.py: use Hugging Face's Trainer with the LLaDA SFT loss.
-
-    trainer = DiffusionModelTrainer(
-        model=model,
-        args=TrainingArguments(output_dir='checkpoints/hf', bf16=True,
-                               per_device_train_batch_size=2, gradient_accumulation_steps=8,
-                               learning_rate=1e-4, num_train_epochs=2,
-                               remove_unused_columns=False),  # keep 'prompt_length'
-        train_dataset=train_ds, eval_dataset=eval_ds,
-        data_collator=LLaDASFTCollator(),
-    )
-    trainer.train()
-'''
 from transformers import Trainer
 
 from experiments.finetune.diffusion.loss import sft_loss

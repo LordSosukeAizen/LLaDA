@@ -1,9 +1,3 @@
-'''
-LLaDA SFT training loop.
-
-Run from the LLaDA repo root:
-    python -m experiments.finetune.training.train --lora --max_examples 1000
-'''
 import argparse
 import math
 import os
