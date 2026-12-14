@@ -1,8 +1,7 @@
 import torch
 import torch.nn.functional as F
 
-from experiments.finetune.diffusion.forward_process import forward_process
-
+from forward_process import forward_process
 
 def sft_loss(model, input_ids, prompt_lengths, eps=1e-3):
     '''
