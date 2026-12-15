@@ -1,3 +1,4 @@
+absl-py==2.5.1
 accelerate==1.16.0
 annotated-doc==0.0.7
 annotated-types==0.8.0
@@ -8,6 +9,7 @@ datasets==5.2.0
 dill==0.4.1
 filelock==4.4.1
 fsspec==2026.9.0
+grpcio==1.86.1
 h11==0.16.0
 hf-xet==1.8.2
 httpcore2==2.18.1
@@ -17,6 +19,7 @@ idna==3.21
 isort==9.0.2
 Jinja2==3.1.6
 kernels==0.19.1
+Markdown==3.11.4
 markdown-it-py==4.3.0
 MarkupSafe==3.0.4
 mccabe==0.7.0
@@ -29,7 +32,9 @@ numpy==2.5.5
 packaging==26.4
 pandas==3.1.2
 peft==0.22.0
+pillow==13.0.0
 platformdirs==4.14.10
+protobuf==7.37.0
 psutil==7.2.2
 pyarrow==26.0.1
 pydantic==2.14.4
@@ -44,6 +49,8 @@ safetensors==0.8.0
 setuptools==84.2.1
 shellingham==1.5.4
 sympy==1.14.0
+tensorboard==2.22.0
+tensorboard-data-server==0.7.2
 tokenizers==0.23.3
 tomlkit==0.15.3
 torch==2.15.0
@@ -54,4 +61,5 @@ typer==0.29.3
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2026.6
+Werkzeug==3.1.9
 xxhash==4.1.0

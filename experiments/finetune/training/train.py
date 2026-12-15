@@ -5,6 +5,7 @@ import time
 
 import torch
 from torch.utils.data import DataLoader
+from torch.utils.tensorboard import SummaryWriter
 
 from experiments.common.utils import get_device
 from experiments.finetune.data.collator import LLaDASFTCollator
@@ -86,6 +87,8 @@ def train(model, optimizer, train_dataloader, eval_dataloader=None,
     model.train()
     use_autocast = device.type in ('cuda', 'cpu')  # model is already bf16; autocast keeps matmuls bf16
 
+    writer = SummaryWriter(log_dir=tag)
+    
     trainable = [p for p in model.parameters() if p.requires_grad]
     steps_per_epoch = math.ceil(len(train_dataloader) / grad_accum_steps)
     total_steps = steps_per_epoch * epochs
@@ -98,6 +101,11 @@ def train(model, optimizer, train_dataloader, eval_dataloader=None,
         start_epoch, global_step, loss_history, eval_loss_history, best_val_loss = \
             load_training_state(last_dir, optimizer, device)
         print(f"Resuming training from start_epoch={start_epoch} | global_step={global_step}")
+        
+    for _epoch_train_loss in loss_history:
+        writer.add_scalar('Loss/train', _epoch_train_loss)
+    for _epoch_eval_loss in eval_loss_history:
+        writer.add_scalar('Loss/val', _epoch_eval_loss)
 
     t0 = time.perf_counter()
     for epoch in range(start_epoch, epochs):
@@ -139,6 +147,9 @@ def train(model, optimizer, train_dataloader, eval_dataloader=None,
         val_loss = evaluate(model, eval_dataloader, device, eps=eps)
         loss_history.append(epoch_loss)
         eval_loss_history.append(val_loss)
+        
+        writer.add_scalar('Loss/train', epoch_loss)
+        writer.add_scalar('Loss/val', val_loss)
 
         print(f"epoch={epoch} | train_loss={epoch_loss:.4f} | eval_loss={val_loss} | "
               f"best_eval_loss={best_val_loss} | global_step={global_step}")
@@ -149,7 +160,8 @@ def train(model, optimizer, train_dataloader, eval_dataloader=None,
                             loss_history, eval_loss_history, best_val_loss)
         save_checkpoint(last_dir, model, optimizer, epoch, global_step,
                         loss_history, eval_loss_history, best_val_loss)
-
+    
+    writer.close()
     return global_step
 
 
