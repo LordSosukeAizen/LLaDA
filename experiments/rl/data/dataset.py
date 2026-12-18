@@ -12,7 +12,7 @@ class GSM8KAlignmentDataset(Dataset):
     GSM8KAlignmentDataset
     """
 
-    def __init__(self, dataset_name, _model, split, tokenizer, max_length=512, batch_size=8):
+    def __init__(self, dataset_name, _model, split, tokenizer, max_length=512, batch_size=8, max_examples=10):
         self.split  = split
         self._tokenizer = tokenizer
 
@@ -76,6 +76,12 @@ class GSM8KAlignmentDataset(Dataset):
                     'prompt_length': len(prompt_ids),
                 }
                 self.examples.append(example)
+
+                if len(self.examples) > max_examples:
+                    break
+
+            if len(self.examples) > max_examples:
+                break
 
         if n_skipped or n_correct > 0:
             print(f"Skipped {n_correct} (model already correct), {n_skipped} (too long)")
