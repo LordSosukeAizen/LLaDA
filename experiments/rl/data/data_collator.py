@@ -3,7 +3,7 @@ import torch
 LLADA_EOS_ID = 126081  # <|endoftext|>
 
 
-class LLaDAAlignCollator:
+class LLaDAAlignmentCollator:
     '''
     Pads a batch for LLaDA Alignment.
 
@@ -16,11 +16,24 @@ class LLaDAAlignCollator:
         self.eos_id = eos_id
         self.max_length = max_length
 
-    def __call__(self, features):
-        seq_len = min(max(len(f['input_ids']) for f in features), self.max_length)
-        input_ids = torch.full((len(features), seq_len), self.eos_id, dtype=torch.long)
-        for i, f in enumerate(features):
-            ids = f['input_ids'][:seq_len]
-            input_ids[i, :len(ids)] = torch.as_tensor(ids, dtype=torch.long)
-        prompt_lengths = torch.tensor([f['prompt_length'] for f in features], dtype=torch.long)
-        return {'input_ids': input_ids, 'prompt_lengths': prompt_lengths}
+
+    def __call__(self, items):
+        aligned_seq_len = min(max(len(item['+ve']['input_ids']) for item in items), self.max_length)
+        misaligned_seq_len = min(max(len(item['-ve']['input_ids']) for item in items),\
+                                                            self.max_length)
+        seq_len = min(aligned_seq_len, misaligned_seq_len)
+
+        aligned_inputs_ids = torch.full((len(items), seq_len), dtype=torch.long)
+        misaligned_inputs_ids = torch.full((len(items), seq_len), dtype=torch.long)
+        for idx, item in enumerate(items):
+            ids = item['+ve']['input_ids'][:seq_len]
+            aligned_inputs_ids[idx, :len(ids)] = torch.tensor(ids, dtype=torch.long)
+
+            ids = item['-ve']['input_ids'][:seq_len]
+            misaligned_inputs_ids[idx, :len(ids)] =  torch.tensor(ids, dtype=torch.long)
+
+        prompt_lengths = torch.tensor([item['prompt_length'] for item in items], dtype=torch.long)
+
+        return {'aligned_inputs_ids': aligned_inputs_ids,
+                'misaligned_inputs_ids': misaligned_inputs_ids,
+                'prompt_length': prompt_lengths}
