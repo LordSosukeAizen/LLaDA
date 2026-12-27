@@ -2,7 +2,7 @@ import torch
 from typing import Optional, Union, Callable, override
 import numpy as np
 from transformers import Trainer
-from transformers import PreTrainedModel, PreTrainedConfig, PreTrainedTokenizerBase, TrainerCallback
+from transformers import PreTrainedModel, PreTrainedTokenizerBase, TrainerCallback
 from peft import PeftConfig
 from torch.utils.data import Dataset, IterableDataset
 import torch.nn.functional as F
