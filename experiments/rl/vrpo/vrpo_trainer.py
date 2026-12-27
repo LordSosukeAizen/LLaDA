@@ -6,7 +6,6 @@ from transformers import PreTrainedModel, PreTrainedTokenizerBase, TrainerCallba
 from peft import PeftConfig
 from torch.utils.data import Dataset, IterableDataset
 import torch.nn.functional as F
-from trl.extras.profiling import profiling_decorator
 from torch.distributions import Categorical
 
 RewardFunc = Union[str, PreTrainedModel, Callable[[list, list], list[float]]]
@@ -70,7 +69,6 @@ class VRPOTrainer(Trainer):
         self.estimation = estimation
         self.ref_model = ref_model
         
-    @profiling_decorator 
     @override
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         '''
