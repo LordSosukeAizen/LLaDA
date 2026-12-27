@@ -7,3 +7,4 @@ wandb/
 hf_cache/
 .venvdata/ni_sampling/
 __pycache__/
+experiments/rl/meta-RL/

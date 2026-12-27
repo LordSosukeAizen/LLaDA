@@ -1,162 +1,160 @@
+'''
+VRPO alignment of LLaDA on GSM8K with LoRA.
+
+Pipeline:
+  1. Build preference pairs (+ve = GSM8K reference rationale, -ve = wrong answer sampled
+     from a small ARM) for train / eval.
+  2. Load the LLaDA policy and wrap it with LoRA; load a frozen LLaDA reference model.
+  3. Train with VRPOTrainer (HF Trainer: LR schedule, grad accumulation, checkpoints, TensorBoard).
+
+Run from code/LLaDA:
+  python -m experiments.rl.train --max_train_examples 2000 --n_t 4
+'''
 import argparse
-import math
 import os
-import time
 
 import torch
-from torch.utils.tensorboard import SummaryWriter
+from transformers import AutoTokenizer, TrainingArguments
 
-from experiments.common.utils import get_device
-from experiments.finetune.diffusion.loss import sft_loss
-
-
-
-def get_lr(step, lr, warmup_steps, total_steps, min_lr):
-    '''Linear warmup, then cosine decay to min_lr.'''
-    if step < warmup_steps:
-        return lr * (step + 1) / warmup_steps
-    if step >= total_steps:
-        return min_lr
-    decay_ratio = (step - warmup_steps) / max(1, total_steps - warmup_steps)
-    coeff = 0.5 * (1.0 + math.cos(math.pi * decay_ratio))
-    return min_lr + coeff * (lr - min_lr)
+from experiments.finetune.models.load_model import load_llada, load_llada_for_training
+from experiments.finetune.models.load_peft_model import load_lora_model
+from experiments.rl.data.dataset import ARM_MODEL_NAME, GSM8KAlignmentDataset
+from experiments.rl.data.data_collator import LLaDAAlignmentCollator
+from experiments.rl.vrpo.vrpo_trainer import VRPOTrainer
 
 
-@torch.no_grad()
-def evaluate(model, dataloader, device, eps=1e-3, seed=0):
-    '''Average SFT loss on a held-out set. The noise is seeded so evals are comparable.'''
-    if dataloader is None:
-        return None
-    model.eval()
-    rng_state = torch.random.get_rng_state()
-    cuda_rng = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
-    torch.manual_seed(seed)
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description='VRPO alignment of LLaDA with LoRA')
 
-    total, n = 0.0, 0
-    for batch in dataloader:
-        input_ids = batch['input_ids'].to(device)
-        prompt_lengths = batch['prompt_lengths'].to(device)
-        with torch.autocast(device_type=device.type, dtype=torch.bfloat16,
-                            enabled=device.type in ('cuda', 'cpu')):
-            total += sft_loss(model, input_ids, prompt_lengths, eps=eps).item()
-        n += 1
+    # models
+    p.add_argument('--model_name', default='GSAI-ML/LLaDA-8B-Instruct')
+    p.add_argument('--ref_model_name', default=None, help='defaults to --model_name')
+    p.add_argument('--arm_model_name', default=ARM_MODEL_NAME, help='small ARM used to sample negatives')
 
-    torch.random.set_rng_state(rng_state)
-    if cuda_rng is not None:
-        torch.cuda.set_rng_state_all(cuda_rng)
-    model.train()
-    return total / max(1, n)
+    # data
+    p.add_argument('--dataset_name', default='openai/gsm8k')
+    p.add_argument('--max_length', type=int, default=512)
+    p.add_argument('--max_train_examples', type=int, default=1000)
+    p.add_argument('--max_eval_examples', type=int, default=100, help='0 disables evaluation')
+    p.add_argument('--gen_batch_size', type=int, default=16, help='ARM generation batch size')
 
+    # LoRA
+    p.add_argument('--lora_r', type=int, default=16)
+    p.add_argument('--lora_alpha', type=int, default=32)
+    p.add_argument('--lora_dropout', type=float, default=0.05)
 
-def save_checkpoint(path, model, optimizer, epoch, global_step, loss_history, eval_loss_history, best_val_loss):
-    '''Weights via save_pretrained (LoRA: adapter only); optimizer/progress in training_state.pt.'''
-    os.makedirs(path, exist_ok=True)
-    model.save_pretrained(path)
-    torch.save({
-        'optimizer_state_dict': optimizer.state_dict(),
-        'epoch': epoch,
-        'global_step': global_step,
-        'loss_history': loss_history,
-        'eval_loss_history': eval_loss_history,
-        'best_val_loss': best_val_loss,
-    }, os.path.join(path, 'training_state.pt'))
-    print(f"Checkpoint saved to {path}")
+    # VRPO
+    p.add_argument('--estimation', choices=['elbo', 'mean_field'], default='elbo')
+    p.add_argument('--n_t', type=int, default=2, help='timesteps per sequence for the ELBO estimate')
+    p.add_argument('--beta', type=float, default=10.0)
 
+    # optimisation
+    p.add_argument('--lr', type=float, default=5e-6)
+    p.add_argument('--warmup_steps', type=int, default=20)
+    p.add_argument('--epochs', type=float, default=1)
+    p.add_argument('--batch_size', type=int, default=1)
+    p.add_argument('--grad_accum_steps', type=int, default=8)
+    p.add_argument('--grad_clip', type=float, default=1.0)
+    p.add_argument('--seed', type=int, default=42)
 
-def load_training_state(path, optimizer, device):
-    state_file = os.path.join(path, 'training_state.pt')
-    if not os.path.exists(state_file):
-        return 0, 0, [], [], float('inf')
-    state = torch.load(state_file, map_location=device, weights_only=False)
-    optimizer.load_state_dict(state['optimizer_state_dict'])
-    return (state['epoch'] + 1, state['global_step'], state['loss_history'],
-            state['eval_loss_history'], state['best_val_loss'])
+    # bookkeeping
+    p.add_argument('--tag', default='llada-vrpo-lora')
+    p.add_argument('--checkpoint_dir', default='checkpoints')
+    p.add_argument('--logging_steps', type=int, default=10)
+    p.add_argument('--save_total_limit', type=int, default=2)
+    p.add_argument('--resume', action='store_true', help='resume from the last checkpoint in the run dir')
+    return p.parse_args(argv)
 
 
-def train(model, optimizer, train_dataloader, eval_dataloader=None,
-          lr=1e-5, min_lr=1e-6, warmup_steps=50,
-          epochs=2, eps=1e-3, grad_accum_steps=4, grad_clip=1.0,
-          tag='llada-sft', checkpoint_dir='checkpoints', resume=False):
+def build_datasets(args, tokenizer):
+    '''Preference pairs for train / eval. The ARM is loaded once and shared by both splits.'''
+    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    arm_model, arm_tokenizer = GSM8KAlignmentDataset._load_arm(args.arm_model_name, device)
 
-    device = get_device()
-    model.to(device)
-    model.train()
-    use_autocast = device.type in ('cuda', 'cpu')  # model is already bf16; autocast keeps matmuls bf16
+    def make(split, max_examples):
+        return GSM8KAlignmentDataset(dataset_name=args.dataset_name, _model=None, split=split,
+                                     tokenizer=tokenizer, max_length=args.max_length,
+                                     batch_size=args.gen_batch_size, max_examples=max_examples,
+                                     use='arm', arm_model=arm_model, arm_tokenizer=arm_tokenizer)
 
-    writer = SummaryWriter(log_dir=tag)
-    
-    trainable = [p for p in model.parameters() if p.requires_grad]
-    steps_per_epoch = math.ceil(len(train_dataloader) / grad_accum_steps)
-    total_steps = steps_per_epoch * epochs
+    train_dataset = make('train', args.max_train_examples)
+    eval_dataset = make('test', args.max_eval_examples) if args.max_eval_examples > 0 else None
 
-    run_dir = os.path.join(checkpoint_dir, tag)
-    last_dir, best_dir = os.path.join(run_dir, 'last'), os.path.join(run_dir, 'best')
+    # The ARM is only needed for data generation: free it before loading the 8B models.
+    del arm_model
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
-    start_epoch, global_step, loss_history, eval_loss_history, best_val_loss = 0, 0, [], [], float('inf')
-    if resume:
-        start_epoch, global_step, loss_history, eval_loss_history, best_val_loss = \
-            load_training_state(last_dir, optimizer, device)
-        print(f"Resuming training from start_epoch={start_epoch} | global_step={global_step}")
-        
-    for _epoch_train_loss in loss_history:
-        writer.add_scalar('Loss/train', _epoch_train_loss)
-    for _epoch_eval_loss in eval_loss_history:
-        writer.add_scalar('Loss/val', _epoch_eval_loss)
+    print(f"train pairs={len(train_dataset)} | eval pairs={len(eval_dataset) if eval_dataset else 0}")
+    return train_dataset, eval_dataset
 
-    t0 = time.perf_counter()
-    for epoch in range(start_epoch, epochs):
-        epoch_loss, n_batches = 0.0, 0
-        accum_loss = 0.0
-        grad_norm = torch.tensor(0.0)
-        optimizer.zero_grad(set_to_none=True)
 
-        for batch_idx, batch in enumerate(train_dataloader):
-            input_ids = batch['input_ids'].to(device, non_blocking=True)
-            prompt_lengths = batch['prompt_lengths'].to(device, non_blocking=True)
+def build_models(args, device):
+    '''LoRA-wrapped trainable policy + frozen reference model (on the Trainer's device).'''
+    policy = load_llada_for_training(args.model_name)
+    policy = load_lora_model(policy, r=args.lora_r, lora_alpha=args.lora_alpha,
+                             lora_dropout=args.lora_dropout)
 
-            with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_autocast):
-                loss = sft_loss(model, input_ids, prompt_lengths, eps=eps)
+    # The Trainer moves only the policy, so the reference goes to the training device here.
+    ref_model, _ = load_llada(args.ref_model_name or args.model_name, device=device)
+    ref_model.eval()
+    ref_model.requires_grad_(False)
+    return policy, ref_model
 
-            (loss / grad_accum_steps).backward()
-            accum_loss += loss.item() / grad_accum_steps
-            epoch_loss += loss.item()
-            n_batches += 1
 
-            is_last_batch = (batch_idx + 1) == len(train_dataloader)
-            if (batch_idx + 1) % grad_accum_steps != 0 and not is_last_batch:
-                continue
+def build_training_args(args, has_eval):
+    use_bf16 = torch.cuda.is_available()
+    return TrainingArguments(
+        output_dir=os.path.join(args.checkpoint_dir, args.tag),
+        per_device_train_batch_size=args.batch_size,
+        per_device_eval_batch_size=args.batch_size,
+        gradient_accumulation_steps=args.grad_accum_steps,
+        learning_rate=args.lr,
+        lr_scheduler_type='cosine',
+        warmup_steps=args.warmup_steps,
+        num_train_epochs=args.epochs,
+        max_grad_norm=args.grad_clip,
+        bf16=use_bf16,
+        logging_steps=args.logging_steps,
+        eval_strategy='epoch' if has_eval else 'no',
+        save_strategy='epoch',
+        save_total_limit=args.save_total_limit,
+        report_to=['tensorboard'],
+        # Dataset items are nested dicts ('+ve', '-ve', ...) consumed by LLaDAAlignmentCollator;
+        # the Trainer must not drop them for not matching model.forward's signature.
+        remove_unused_columns=False,
+        seed=args.seed,
+    )
 
-            for group in optimizer.param_groups:
-                group['lr'] = get_lr(global_step, lr, warmup_steps, total_steps, min_lr)
-            grad_norm = torch.nn.utils.clip_grad_norm_(trainable, max_norm=grad_clip)
-            optimizer.step()
-            optimizer.zero_grad(set_to_none=True)
-            global_step += 1
 
-            if global_step % 10 == 0:
-                print(f"epoch={epoch} step={global_step}/{total_steps} loss={accum_loss:.4f} "
-                      f"lr={optimizer.param_groups[0]['lr']:.2e} grad_norm={grad_norm.item():.3f} "
-                      f"elapsed={time.perf_counter() - t0:.0f}s")
-            accum_loss = 0.0
+def main(argv=None):
+    args = parse_args(argv)
 
-        epoch_loss /= max(1, n_batches)
-        val_loss = evaluate(model, eval_dataloader, device, eps=eps)
-        loss_history.append(epoch_loss)
-        eval_loss_history.append(val_loss)
-        
-        writer.add_scalar('Loss/train', epoch_loss)
-        writer.add_scalar('Loss/val', val_loss)
+    tokenizer = AutoTokenizer.from_pretrained(args.model_name, trust_remote_code=True)
+    train_dataset, eval_dataset = build_datasets(args, tokenizer)
+    training_args = build_training_args(args, has_eval=eval_dataset is not None)
+    policy, ref_model = build_models(args, device=training_args.device)
 
-        print(f"epoch={epoch} | train_loss={epoch_loss:.4f} | eval_loss={val_loss} | "
-              f"best_eval_loss={best_val_loss} | global_step={global_step}")
+    trainer = VRPOTrainer(model=policy,
+                          ref_model=ref_model,
+                          args=training_args,
+                          data_collator=LLaDAAlignmentCollator(max_length=args.max_length),
+                          train_dataset=train_dataset,
+                          eval_dataset=eval_dataset,
+                          processing_class=tokenizer,
+                          callbacks=None,
+                          peft_config=None,          # LoRA is already applied above
+                          n_t=args.n_t,
+                          beta=args.beta,
+                          estimation=args.estimation)
 
-        if val_loss is not None and val_loss < best_val_loss:
-            best_val_loss = val_loss
-            save_checkpoint(best_dir, model, optimizer, epoch, global_step,
-                            loss_history, eval_loss_history, best_val_loss)
-        save_checkpoint(last_dir, model, optimizer, epoch, global_step,
-                        loss_history, eval_loss_history, best_val_loss)
-    
-    writer.close()
-    return global_step
+    trainer.train(resume_from_checkpoint=True if args.resume else None)
 
+    final_dir = os.path.join(args.checkpoint_dir, args.tag, 'final')
+    trainer.save_model(final_dir)                   # LoRA: saves the adapter only
+    tokenizer.save_pretrained(final_dir)
+    print(f"Adapter saved to {final_dir}")
+
+
+if __name__ == '__main__':
+    main()

@@ -192,14 +192,3 @@ class GSM8KAlignmentDataset(Dataset):
     def __getitem__(self, idx: int):
         return self.examples[idx]
 
-
-
-if __name__ == "__main__":
-
-    # ARM negatives only need the LLaDA tokenizer, not the 8B model.
-    from transformers import AutoTokenizer
-    tokenizer = AutoTokenizer.from_pretrained('GSAI-ML/LLaDA-8B-Instruct', trust_remote_code=True)
-    gsm8k = GSM8KAlignmentDataset(dataset_name='openai/gsm8k', _model=None, \
-                                    split='train', tokenizer=tokenizer, use='arm')
-    sample = gsm8k[0]
-    print(sample)

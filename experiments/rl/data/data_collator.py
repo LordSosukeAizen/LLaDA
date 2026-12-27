@@ -8,7 +8,7 @@ class LLaDAAlignmentCollator:
     Pads a batch for LLaDA Alignment.
 
     Sequences are right-padded with EOS (not a pad token), and NO attention mask
-    is returned: in LLaDA SFT the padding EOS tokens are part of the answer and
+    is returned: in LLaDA Alignment the padding EOS tokens are part of the answer and
     are trained on, which is how the model learns to control response length.
     '''
 
@@ -23,8 +23,8 @@ class LLaDAAlignmentCollator:
                                                             self.max_length)
         seq_len = min(aligned_seq_len, misaligned_seq_len)
 
-        aligned_inputs_ids = torch.full((len(items), seq_len), dtype=torch.long)
-        misaligned_inputs_ids = torch.full((len(items), seq_len), dtype=torch.long)
+        aligned_inputs_ids = torch.full((len(items), seq_len), self.eos_id, dtype=torch.long)
+        misaligned_inputs_ids = torch.full((len(items), seq_len), self.eos_id, dtype=torch.long)
         for idx, item in enumerate(items):
             ids = item['+ve']['input_ids'][:seq_len]
             aligned_inputs_ids[idx, :len(ids)] = torch.tensor(ids, dtype=torch.long)
@@ -34,6 +34,6 @@ class LLaDAAlignmentCollator:
 
         prompt_lengths = torch.tensor([item['prompt_length'] for item in items], dtype=torch.long)
 
-        return {'aligned_inputs_ids': aligned_inputs_ids,
-                'misaligned_inputs_ids': misaligned_inputs_ids,
-                'prompt_length': prompt_lengths}
+        return {'chosen_answer_ids': aligned_inputs_ids,
+                'rejected_answer_ids': misaligned_inputs_ids,
+                'prompt_lengths': prompt_lengths}
