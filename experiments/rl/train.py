@@ -91,7 +91,7 @@ def build_datasets(args, tokenizer):
 
 def build_models(args, device):
     '''LoRA-wrapped trainable policy + frozen reference model (on the Trainer's device).'''
-    policy = load_llada_for_training(args.model_name)
+    policy, _ = load_llada_for_training(args.model_name)   # returns (model, tokenizer)
     policy = load_lora_model(policy, r=args.lora_r, lora_alpha=args.lora_alpha,
                              lora_dropout=args.lora_dropout)
 
