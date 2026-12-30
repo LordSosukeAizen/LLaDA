@@ -11,7 +11,11 @@ Run from code/LLaDA:
   python -m experiments.rl.train --max_train_examples 2000 --n_t 4
 '''
 import argparse
+import gc
 import os
+
+# Reduce fragmentation when an 8B model nearly fills the GPU (must be set before CUDA init).
+os.environ.setdefault('PYTORCH_CUDA_ALLOC_CONF', 'expandable_segments:True')
 
 import torch
 from transformers import AutoTokenizer, TrainingArguments
@@ -29,6 +33,9 @@ def parse_args(argv=None):
     # models
     p.add_argument('--model_name', default='GSAI-ML/LLaDA-8B-Instruct')
     p.add_argument('--ref_model_name', default=None, help='defaults to --model_name')
+    p.add_argument('--ref_mode', choices=['shared', 'separate'], default='shared',
+                   help="shared: reference = policy with LoRA disabled (one 8B model, ~16 GB); "
+                        "separate: load a second frozen copy (~32 GB, needs a 40 GB+ GPU)")
     p.add_argument('--arm_model_name', default=ARM_MODEL_NAME, help='small ARM used to sample negatives')
 
     # data
@@ -56,6 +63,8 @@ def parse_args(argv=None):
     p.add_argument('--grad_accum_steps', type=int, default=8)
     p.add_argument('--grad_clip', type=float, default=1.0)
     p.add_argument('--seed', type=int, default=42)
+    p.add_argument('--no_gradient_checkpointing', action='store_true',
+                   help='disable activation checkpointing (faster, much more memory)')
 
     # bookkeeping
     p.add_argument('--tag', default='llada-vrpo-lora')
@@ -81,7 +90,8 @@ def build_datasets(args, tokenizer):
     eval_dataset = make('test', args.max_eval_examples) if args.max_eval_examples > 0 else None
 
     # The ARM is only needed for data generation: free it before loading the 8B models.
-    del arm_model
+    del arm_model, arm_tokenizer
+    gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
@@ -89,11 +99,40 @@ def build_datasets(args, tokenizer):
     return train_dataset, eval_dataset
 
 
+class AdapterDisabledReference:
+    '''
+    Reference policy for ref_mode='shared': calls the LoRA policy with its adapter switched off,
+    which is exactly the frozen base model. Called like a model (ref(noisy_ids).logits), so the
+    trainer can use it as ref_model unchanged, and no second 8B copy is loaded.
+    '''
+
+    def __init__(self, peft_model):
+        self.peft_model = peft_model
+
+    def __call__(self, *args, **kwargs):
+        with torch.no_grad(), self.peft_model.disable_adapter():
+            return self.peft_model(*args, **kwargs)
+
+
 def build_models(args, device):
-    '''LoRA-wrapped trainable policy + frozen reference model (on the Trainer's device).'''
+    '''
+    LoRA-wrapped trainable policy, and the reference model:
+      ref_mode='shared'   -> AdapterDisabledReference: the policy with its LoRA adapter disabled
+                             (identical to the base model, so only one 8B model is in memory).
+      ref_mode='separate' -> a second frozen copy on the Trainer's device.
+    '''
     policy, _ = load_llada_for_training(args.model_name)   # returns (model, tokenizer)
+    if not args.no_gradient_checkpointing:
+        # LLaDA's own activation checkpointing (it does not implement HF gradient_checkpointing_enable).
+        policy.model.set_activation_checkpointing('whole_layer')
     policy = load_lora_model(policy, r=args.lora_r, lora_alpha=args.lora_alpha,
                              lora_dropout=args.lora_dropout)
+
+    if args.ref_mode == 'shared':
+        if args.ref_model_name not in (None, args.model_name):
+            raise ValueError("--ref_mode shared uses the policy's base model; "
+                             "use --ref_mode separate for a different reference model")
+        return policy, AdapterDisabledReference(policy)
 
     # The Trainer moves only the policy, so the reference goes to the training device here.
     ref_model, _ = load_llada(args.ref_model_name or args.model_name, device=device)

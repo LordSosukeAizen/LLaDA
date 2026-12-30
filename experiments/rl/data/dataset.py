@@ -114,6 +114,10 @@ class GSM8KAlignmentDataset(Dataset):
         if n_skipped or n_correct > 0:
             print(f"Skipped {n_correct} (model already correct), {n_skipped} (too long)")
 
+        # Generation is done: drop the ARM so the dataset doesn't keep it alive on the GPU.
+        if use == 'arm':
+            self._arm_model = self._arm_tokenizer = None
+
     def _extract_answer(self, text):
         m = re.search(r"The final answer is\s*\$?\s*(-?[\d,]*\.?\d+)", text)
         if m:
